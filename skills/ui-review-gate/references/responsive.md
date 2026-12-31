@@ -18,7 +18,7 @@ Severity: horizontal scroll at 320 px without an accepted exception is `blocking
 
 ## Constraints
 
-- The 1440 px layout does not change, unless the change is meant to change it. Proof: screenshots at 1440 before and after, compared (`SKILL.md` "Constraints and evidence").
+- The 1440 px layout does not change, unless the change is meant to change it. Proof: screenshots at 1440 before and after, compared ([change.md](change.md) "Constraints and evidence").
 
 ## Output
 

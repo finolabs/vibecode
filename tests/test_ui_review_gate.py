@@ -544,7 +544,8 @@ class SnippetRules(unittest.TestCase):
 
     def test_skill_states_the_settled_decisions(self):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-        for needed in ("Report only", "BLOCKED", "pinned dev dependency", "axe pass skipped",
+        self.assertIn("pinned dev dependency", (SKILL / "references/axe.md").read_text(encoding="utf-8"))
+        for needed in ("Report only", "BLOCKED", "axe pass skipped",
                        "below 24 by 24 CSS px", "24 to 43 px", "advisory", "no longer an opt-in"):
             self.assertIn(needed, text)
         a11y = (SKILL / "references/accessibility.md").read_text(encoding="utf-8")
@@ -552,12 +553,31 @@ class SnippetRules(unittest.TestCase):
             self.assertIn(f"| {criterion} ", a11y)
         self.assertIn("2.3.3", a11y)
 
-    def test_the_improve_procedure_is_reached_from_the_skill_and_has_its_parts(self):
-        self.assertIn("](references/improve.md)", (SKILL / "SKILL.md").read_text(encoding="utf-8"))
-        text = (SKILL / "references/improve.md").read_text(encoding="utf-8")
-        self.assertLessEqual(len(text.encode("utf-8")), 9000)
-        self.assertEqual(re.findall(r"(?m)^## (.+)$", text),
-                         ["When to use it", "Procedure", "Layout rules", "Keep or drop", "Do not overcorrect"])
+    def test_skill_names_the_four_routes_and_their_files(self):
+        text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        section = text.split("## Choose the route\n", 1)[1].split("\n## ", 1)[0]
+        routes = [line.split("|")[3] for line in section.splitlines() if line.startswith("|")][2:]
+        found = [(re.search(r"\*\*(.+?)\*\*", route)[1], re.findall(r"\]\(([^)]+)\)", route)) for route in routes]
+        self.assertEqual(found, [("Assess", []), ("Polish", ["references/improve.md"]),
+                                 ("New look", ["references/look.md"]),
+                                 ("New structure", ["references/structure.md"])])
+
+    def test_every_reference_is_reached_by_a_pointer(self):
+        reached, waiting = set(), [SKILL / "SKILL.md"]
+        while waiting:
+            path = waiting.pop()
+            if path in reached:
+                continue
+            reached.add(path)
+            waiting += [path.parent / link for link in re.findall(r"\]\(([^)#:]+\.md)", path.read_text(encoding="utf-8"))]
+        # LICENSE-hallmark.txt is a notice for redistribution, not guidance an agent loads.
+        self.assertEqual(set((SKILL / "references").glob("*.md")) - reached, set())
+
+    def test_route_files_stay_small(self):
+        # improve.md was 8,678 bytes before the routes were split; it must stay below that.
+        for name, limit in (("structure.md", 4500), ("look.md", 4500), ("improve.md", 8677)):
+            with self.subTest(file=name):
+                self.assertLessEqual(len((SKILL / "references" / name).read_bytes()), limit)
 
     def test_skill_folder_is_self_contained(self):
         with tempfile.TemporaryDirectory() as tmp:

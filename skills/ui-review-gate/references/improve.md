@@ -1,17 +1,17 @@
-# Improve a screen
+# Polish a screen
 
-Enforcer for every rule here: agent judgment (advisory). A "working default" is practice, not proven by a study.
+For a screen whose structure and look are sound. **It is the wrong file** when the screen would still look like any other product with every gap, width and badge corrected: return to `SKILL.md` "Choose the route".
+
+Enforcer for every rule here: agent judgment (advisory). A "working default" is practice, not proven by a study. The limits in [change.md](change.md) hold here.
 
 ## When to use it
 
-- The user asks to improve, redesign or build a screen.
+- The route is **Polish**, or [look.md](look.md) is done. The built mock is then the first version, and steps 2 and 3 are answered.
 - You fix a visual finding. It is then the problem list of step 4; skip the steps it does not touch, but never 1, 11 and 12.
-
-A review without a fix request stays report-only.
 
 ## Procedure
 
-Work on the rendered page with realistic data, at the main width first. For a new screen, the first render is the first version and the request says what must be readable.
+Work on the rendered page with realistic data, at the main width first.
 
 Steps 6 to 10 change the screen, one at a time. After each, render again and look at the whole page: a better column can break the block below it. One pass through them is a round; do at most three, each for a problem you can name.
 
@@ -20,9 +20,9 @@ Steps 6 to 10 change the screen, one at a time. After each, render again and loo
 | 1. Keep the first version | Capture the screen and its empty, error and all-normal states. List what must stay readable at a glance. Keep every later version | Captures and list exist |
 | 2. Name the task | One sentence: who decides what here, and what is an exception. Mark guesses | It tells which block matters most |
 | 3. Name the regions | List them in reading order; mark the one that leads | One leads, or you say why they are peers |
-| 4. Find the problems | At most five, each with its cost to the user | Each has a cost. With none, stop: "no change" |
+| 4. Find the problems | At most five, each with its cost to the user | Each has a cost. With none, stop: "no change". If the structure or look is at fault, take a deeper route |
 | 5. Rank and decide | Rank the facts: decides the task, supports it, reference. Rank the states by the harm of missing them. Run "Keep or drop": keep, demote, merge, move or remove | Every class has a decision, every moved fact a new home, every removed one a reason |
-| 6. Order and split | Put the leading region first and sort its items by harm and deadline, unless they have their own order. Apply the merges and moves, then set column widths. For a new screen or redesign, first sketch two versions that differ in what leads | No region wraps ordinary lines beside one with free width |
+| 6. Order and split | Put the leading region first and sort its items by harm and deadline, unless they have their own order. Apply the merges and moves, then set column widths. If what leads or its container must change, take New structure | No region wraps ordinary lines beside one with free width |
 | 7. Align | List the few vertical lines needed: outer left and right, column starts, one indent. Set them as `majors` in the grid profile, turn on `scripts/grid-overlay.js` ([grid.md](grid.md)) and move blocks onto them | Each region edge and text start is on a line or has a reason |
 | 8. Space | Choose one value per role from the product's scale: inside an item, between items, groups and regions, page margin | Values rise with the level |
 | 9. Size | Name the width rule of each group of controls, cards and columns: equal, hug, fill or fixed | Every group follows its one rule |
@@ -32,7 +32,6 @@ Steps 6 to 10 change the screen, one at a time. After each, render again and loo
 
 ## Layout rules
 
-- **Order.** Structure, then spacing, then sizes, then single pixels.
 - **Groups.** Space outside a group is larger than inside, so a heading sits nearer to its own content than to what is above. Start near 2 to 1 between levels, such as 8, 16, 32 (working default). Around a framed card the gap may be smaller than its padding.
 - **Roles.** Same role, same space; a higher level, a larger space. Equal padding on equal things is right; one value at every level hides the groups. Never vary padding for rhythm. Dense tables, calendars and toolbars may use one value.
 - **Near misses.** Edges, gaps or widths a few pixels apart look like an error, even when both are on the grid. Make them equal, or a full step of the scale apart (working default).
@@ -40,7 +39,7 @@ Steps 6 to 10 change the screen, one at a time. After each, render again and loo
 - **Column split.** Measure the longest ordinary line on each side, give each side room for it, and the spare width to the leading region. Equal parts suit equal content.
 - **Maximum width.** Cap reading text near 75 characters and a form near its longest field. Then add a column the task needs or leave the space empty; do not stretch rows away from their actions.
 - **Control height.** One per row.
-- **Cards.** One kind in a row: same width, height and inner positions. Different kinds: size by importance. Make a row of equal tiles above the task shallow, unless those numbers are the task.
+- **Cards.** One kind in a row: same width, height and inner positions. Different kinds: size by importance.
 - **Table columns.** Dates, states and numbers get the width of their longest value; names get the rest and a minimum. Columns of one kind are equal. Numbers align right.
 
 | Buttons in one group | Width |
@@ -78,8 +77,6 @@ Ask once per class, such as all state badges of a table. Stop at the first answe
 
 ## Do not overcorrect
 
-The limits on a cut in [anti-slop.md](anti-slop.md) "Whole screen first" hold here too.
-
 Layout. Do not:
 
 - give all buttons of a page one width;
@@ -87,8 +84,7 @@ Layout. Do not:
 - make a dense work screen airy, so that less of the task is visible;
 - fill cards to make them equal, or decorate to make the change visible;
 - chase every off-scale value: fix those that break an edge or a level;
-- change text or data to fit the layout without saying so;
-- redesign the page when one region has the fault.
+- touch regions that do not have the fault.
 
 Trimming. Keep visible:
 
